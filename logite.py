@@ -563,7 +563,7 @@ def main():
     login.triggered.connect(autostart.enable)
     menu.aboutToShow.connect(lambda: login.setChecked(autostart.enabled()))
     menu.addSeparator()
-    menu.addAction("Sair", app.quit)
+    menu.addAction("Sair", lambda: app.exit(0))     # quit() would stop at the window, which only hides
     tray = QSystemTrayIcon(app_icon())
     tray.setToolTip("logite")
     tray.setContextMenu(menu)

@@ -21,6 +21,8 @@ WM_SYSCOMMAND, SC_MINIMIZE, SC_MAXIMIZE, SC_RESTORE = 0x0112, 0xF020, 0xF030, 0x
 HTCLIENT, HTCAPTION, HTMAXBUTTON = 1, 2, 9
 RESIZE = {(-1, -1): 13, (0, -1): 12, (1, -1): 14, (-1, 0): 10, (1, 0): 11, (-1, 1): 16, (0, 1): 15, (1, 1): 17}
 GWL_STYLE = -16
+SW_HIDE, SW_SHOW, SW_RESTORE = 0, 5, 9
+WS_THICKFRAME = 0x00040000
 FRAME_STYLE = 0x00C00000 | 0x00040000 | 0x00080000 | 0x00020000 | 0x00010000   # caption, frame, menu, min, max
 SWP_FRAMECHANGED = 0x0020 | 0x0001 | 0x0002 | 0x0004 | 0x0010
 user32, dwm = ctypes.windll.user32, ctypes.windll.dwmapi
@@ -101,10 +103,15 @@ class Window(QWidget):
         """Show in front, keeping it maximized if it was."""
         self.show()
         hwnd = wintypes.HWND(int(self.winId()))
-        if user32.IsIconic(hwnd):
-            user32.ShowWindow(hwnd, 9)     # SW_RESTORE
+        user32.ShowWindow(hwnd, SW_RESTORE if user32.IsIconic(hwnd) else SW_SHOW)
         self.raise_()
         self.activateWindow()
+
+    def closeEvent(self, e):
+        """Closing only hides, and through Windows: Qt's own hide() drops our frame and the
+        size to restore to, so a maximized window would come back misplaced."""
+        e.ignore()
+        user32.ShowWindow(wintypes.HWND(int(self.winId())), SW_HIDE)
 
     def paintEvent(self, _):
         QPainter(self).fillRect(self.rect(), BACK)
@@ -155,6 +162,8 @@ class Window(QWidget):
     @staticmethod
     def inset(hwnd):
         """How far a maximized window sticks out of the screen on each side."""
+        if not user32.GetWindowLongW(hwnd, GWL_STYLE) & WS_THICKFRAME:
+            return 0
         dpi = user32.GetDpiForWindow(hwnd)
         return user32.GetSystemMetricsForDpi(32, dpi) + user32.GetSystemMetricsForDpi(92, dpi)
 

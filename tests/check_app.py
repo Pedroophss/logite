@@ -259,7 +259,12 @@ else:
     mi = edges.MonitorInfo(size=ctypes.sizeof(edges.MonitorInfo)); u.MonitorFromWindow.restype = W.HANDLE; u.GetMonitorInfoW(W.HMONITOR(u.MonitorFromWindow(W.HWND(hw), 2)), ctypes.byref(mi)); cr = W.RECT(); u.GetClientRect(W.HWND(hw), ctypes.byref(cr)); pt = W.POINT(0, 0); u.ClientToScreen(W.HWND(hw), ctypes.byref(pt))
     check("maximizes to the work area exactly", w.isMaximized() and (pt.x, pt.y, cr.right, cr.bottom) == (mi.work.left, mi.work.top, mi.work.right - mi.work.left, mi.work.bottom - mi.work.top), ((pt.x, pt.y, cr.right, cr.bottom), (mi.work.left, mi.work.top, mi.work.right, mi.work.bottom))); w.bar.grab().save(out + "_bz.png")
     w.minimize.click(); wait(400); check("minimizes", w.isMinimized()); w.bring(); wait(400); check("comes back maximized", w.isMaximized() and not w.isMinimized())
-    u.SendMessageW(hw, 0xA1, 9, 0); u.SendMessageW(hw, 0xA2, 9, 0); wait(400); check("restores its size", not w.isMaximized() and (w.width(), w.height()) == (1260, 900), (w.width(), w.height())); w.move(-3000, 100); wait(100)
+    def frame():
+        o, i, q = W.RECT(), W.RECT(), W.POINT(0, 0); u.GetWindowRect(W.HWND(hw), ctypes.byref(o)); u.GetClientRect(W.HWND(hw), ctypes.byref(i)); u.ClientToScreen(W.HWND(hw), ctypes.byref(q))
+        return (o.left, o.top, o.right, o.bottom, q.x, q.y, i.right, i.bottom, w.width(), w.height(), bool(u.IsZoomed(W.HWND(hw))))
+    before = frame(); w.shut.click(); wait(300); check("closing hides it", not u.IsWindowVisible(W.HWND(hw))); w.bring(); wait(400); check("reopened maximized from the tray, same place", u.IsWindowVisible(W.HWND(hw)) and frame() == before, (before, frame()))
+    w.minimize.click(); wait(400); w.close(); wait(200); w.bring(); wait(400); check("also after minimize and close", frame() == before, (before, frame()))
+    u.SendMessageW(hw, 0xA1, 9, 0); u.SendMessageW(hw, 0xA2, 9, 0); wait(400); check("restores its size", not w.isMaximized() and (w.width(), w.height()) == (1260, 900), (w.width(), w.height())); w.move(-3000, 100); wait(100); before = frame(); w.close(); wait(200); w.bring(); wait(300); check("normal size survives too", frame() == before, (before, frame()))
     check("dots sit on the drawing", js("(()=>{const m=document.querySelector('.mouse svg');return m.querySelectorAll('circle').length+'|'+MOUSE_DOTS.every(([x,y])=>{const p=m.querySelectorAll('path')[1],q=m.createSVGPoint();q.x=x;q.y=y;return p.isPointInFill(q)})})()") == "6|true")
     check("warns about Options+", js(f"!!{q}('.warn')")); wait(300); w.grab().save(out + "_1.png")
     core.on_options(False); wait(200); check("warning goes away", not js(f"!!{q}('.warn')"))
