@@ -1,0 +1,10 @@
+{
+  "id": "mouse",
+  "type": "illustration",
+  "generator": "Python SVG + Blender 5.0",
+  "viewBox": [280, 420],
+  "frameSizePx": [840, 1260],
+  "origin": "top-left",
+  "outputs": ["dist/mouse-flat.svg", "dist/mouse-shaded.svg", "dist/mouse-3d.png"],
+  "preview": "preview/compare.png"
+}
