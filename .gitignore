@@ -14,3 +14,6 @@ assets/*/preview/*.html
 /config.json
 .venv/
 tests/*.png
+build/
+dist/
+!assets/**/dist/

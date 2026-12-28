@@ -1,6 +1,7 @@
 """logite - configures the MX Master 3S and the MX Keys without Logi Options+ (Windows).
 
-Run with pythonw. Closing the window keeps it working from the tray; --hidden starts there.
+Run with pythonw. Closing the window keeps it working from the tray; --hidden starts there and
+--quit ends the one that is running.
 """
 import copy
 import ctypes
@@ -26,12 +27,12 @@ import autostart
 import edges
 from devices import MODELS, THUMB, Device, scan
 from hooks import Hooks
+from paths import DATA, HERE
 from ring import Ring
 from styles import STYLES
 from window import Window
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SETTINGS = os.path.join(HERE, "settings.json")
+SETTINGS = os.path.join(DATA, "settings.json")
 OPTIONS_AGENT = "logioptionsplus_agent.exe"
 SIDE_POSITION = {"back": 4, "fwd": 2}
 KNOWN_APPS = {"chrome.exe": "Chrome", "msedge.exe": "Edge", "devenv.exe": "Visual Studio",
@@ -517,8 +518,28 @@ def make_window(bridge):
     return window
 
 
+def tell_running(word):
+    """Pass "show", "hidden" or "quit" to a logite that is already running. False if there is none.
+    After "quit" it waits for the other one to end, which gives the buttons back to the devices."""
+    other = QLocalSocket()
+    other.connectToServer("logite")
+    if not other.waitForConnected(300):
+        return False
+    other.write(word.encode())
+    other.flush()
+    # It must answer: one that was just killed can still accept the connection for a moment.
+    if not other.waitForReadyRead(2000):
+        return False
+    if word == "quit":
+        try:
+            psutil.Process(int(bytes(other.readAll()))).wait(15)
+        except (psutil.Error, ValueError):
+            pass
+    return True
+
+
 def main():
-    logging.basicConfig(filename=os.path.join(HERE, "logite.log"), filemode="w", level=logging.INFO,
+    logging.basicConfig(filename=os.path.join(DATA, "logite.log"), filemode="w", level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
     sys.excepthook = lambda *e: logging.error("crash", exc_info=e)
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("logite")
@@ -526,10 +547,8 @@ def main():
     app.setQuitOnLastWindowClosed(False)
     app.setWindowIcon(app_icon())
 
-    other = QLocalSocket()       # already running: ask that one to show its window
-    other.connectToServer("logite")
-    # It must answer: one that was just killed can still accept the connection for a moment.
-    if other.waitForConnected(300) and other.waitForReadyRead(1500):
+    ask = "quit" if "--quit" in sys.argv else "hidden" if "--hidden" in sys.argv else "show"
+    if tell_running(ask) or ask == "quit":
         return
     server = QLocalServer()
     server.removeServer("logite")
@@ -547,10 +566,15 @@ def main():
 
     def second_start():
         caller = server.nextPendingConnection()
-        caller.write(b"1")
-        caller.flush()
+        caller.waitForReadyRead(500)
+        word = bytes(caller.readAll()).decode()
+        caller.write(str(os.getpid()).encode())
+        caller.waitForBytesWritten(500)
         caller.disconnectFromServer()
-        show()
+        if word == "quit":
+            QTimer.singleShot(0, lambda: app.exit(0))
+        elif word != "hidden":
+            show()
 
     server.newConnection.connect(second_start)
     menu = QMenu()

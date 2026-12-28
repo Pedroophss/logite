@@ -3,11 +3,15 @@ import os
 import sys
 import winreg
 
+from paths import INSTALLED
+
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 NAME = "logite"
 
 
 def command():
+    if INSTALLED:
+        return f'"{sys.executable}" --hidden'
     here = os.path.dirname(os.path.abspath(__file__))
     python = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     return f'"{python}" "{os.path.join(here, "logite.py")}" --hidden'

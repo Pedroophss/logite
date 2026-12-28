@@ -29,7 +29,12 @@ The interface is in Brazilian Portuguese for now.
 
 ## Install
 
-You need Windows and Python 3.9 or newer.
+**With the installer:** download `logite-…-setup.exe` from
+[Releases](https://github.com/Pedroophss/logite/releases) and run it. It needs neither Python nor
+administrator rights. The installer is not signed, so Windows SmartScreen may warn about an unknown
+publisher: **More info**, then **Run anyway**.
+
+**From source**, with Python 3.9 or newer:
 
 ```powershell
 git clone https://github.com/Pedroophss/logite
@@ -42,7 +47,8 @@ pythonw logite.py
   closed. The window has a button for that.
 - Closing the window leaves logite running in the tray. Right-click the tray icon to pause it, quit,
   or make it start with Windows (**Abrir com o Windows**).
-- Your settings stay in `settings.json`, next to the program.
+- Your settings stay in `%APPDATA%\logite` when installed, or in `settings.json` next to the code when
+  run from source. Uninstalling keeps them.
 
 ## Good to know
 
@@ -76,6 +82,7 @@ If you try another device, please open an issue with its model, how it connects 
 | `edges.py` | Switching at the screen border |
 | `hooks.py`, `window.py`, `autostart.py` | Input hooks, window frame, starting with Windows |
 | `ui/` | The page shown in the window |
+| `installer/`, `paths.py` | Installer recipes, and where files live once installed |
 | `assets/` | Sources of the drawings and the logo |
 
 The checks use simulated devices, cursor and monitors, so they never touch your mouse:
@@ -86,6 +93,17 @@ python tests/check_app.py ui . tests/out
 ```
 
 The second one briefly opens a window.
+
+### Building the installer
+
+With PyInstaller (`pip install pyinstaller`) and [Inno Setup 6](https://jrsoftware.org/isinfo.php):
+
+```powershell
+python -m PyInstaller installer/logite.spec --noconfirm
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\logite.iss
+```
+
+The result is `dist\logite-<version>-setup.exe`. The version comes from the `VERSION` file.
 
 ## License and trademarks
 

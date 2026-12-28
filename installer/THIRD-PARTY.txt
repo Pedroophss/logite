@@ -1,0 +1,11 @@
+logite is MIT licensed (see LICENSE). The installed program also contains:
+
+Qt and PySide6 (LGPL v3)      https://www.qt.io, https://doc.qt.io/qtforpython-6/
+  including Qt WebEngine, based on Chromium (BSD and other licenses)
+pynput (LGPL v3)              https://github.com/moses-palmer/pynput
+hidapi and cython-hidapi      https://github.com/libusb/hidapi, https://github.com/trezor/cython-hidapi
+psutil (BSD 3-Clause)         https://github.com/giampaolo/psutil
+Python (PSF License)          https://www.python.org
+
+They are used unmodified. The Qt libraries are separate files in the program folder and can be
+replaced. The full source of logite is at https://github.com/Pedroophss/logite
