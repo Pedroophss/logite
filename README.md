@@ -104,6 +104,8 @@ python -m PyInstaller installer/logite.spec --noconfirm
 ```
 
 The result is `dist\logite-<version>-setup.exe`. The version comes from the `VERSION` file.
+`installer/make_art.py` redraws the wizard's pictures, and compiling with `/DPreview` gives a small
+setup without the program, to check its looks.
 
 ## License and trademarks
 
