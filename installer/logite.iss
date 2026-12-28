@@ -127,6 +127,7 @@ const
   Away = -3000;         // the standard buttons keep working out of sight, for Enter and Esc
 
 var
+  SidePanel: TPanel;
   Side: TBitmapImage;
   NextPic, BackPic, CancelPic, BrowsePic: TBitmapButton;
   Rail, Fill: TPanel;
@@ -137,6 +138,9 @@ var
 
 function DwmSetWindowAttribute(Wnd: HWND; Attribute: Integer; var Value: Integer; Size: Integer): Integer;
   external 'DwmSetWindowAttribute@dwmapi.dll stdcall delayload';
+
+function RedrawWindow(Wnd: HWND; Rect, Region: LongInt; Flags: UINT): BOOL;
+  external 'RedrawWindow@user32.dll stdcall';
 
 function Picture(Name: String): String;
 begin
@@ -271,11 +275,14 @@ begin
   if GetWindowsVersion >= $0A0055F0 then
     DwmSetWindowAttribute(WizardForm.Handle, 35, Bar, 4);
 
+  // a panel is a real window: hiding it makes Windows repaint what was below
+  SidePanel := Strip(WizardForm, Back);
+  SidePanel.SetBounds(0, 0, WizardForm.ClientHeight * 290 div 530, WizardForm.ClientHeight);
+  SidePanel.BringToFront;
   Side := TBitmapImage.Create(WizardForm);
-  Side.Parent := WizardForm;
-  Side.SetBounds(0, 0, WizardForm.ClientHeight * 290 div 530, WizardForm.ClientHeight);
+  Side.Parent := SidePanel;
+  Side.SetBounds(0, 0, SidePanel.Width, SidePanel.Height);
   Side.Stretch := True;
-  Side.BringToFront;
 
   X := Side.Width + ScaleX(28);
   WizardForm.WizardBitmapImage.Visible := False;
@@ -345,7 +352,7 @@ procedure CurPageChanged(CurPageID: Integer);
 var
   Kind: String;
 begin
-  Side.Visible := (CurPageID = wpWelcome) or (CurPageID = wpFinished);
+  SidePanel.Visible := (CurPageID = wpWelcome) or (CurPageID = wpFinished);
   if CurPageID = wpWelcome then
     Side.PngImage.LoadFromFile(Picture('side-welcome'))
   else if CurPageID = wpFinished then
@@ -388,6 +395,7 @@ begin
   WizardForm.NextButton.Left := Away;
   WizardForm.BackButton.Left := Away;
   WizardForm.CancelButton.Left := Away;
+  RedrawWindow(WizardForm.Handle, 0, 0, $0001 or $0004 or $0080);     // invalidate, erase, all children
 end;
 
 #ifdef Preview
