@@ -22,12 +22,13 @@ OPPOSITE = {"left": "right", "right": "left", "top": "bottom", "bottom": "top"}
 INWARD = {"left": (1, 0), "right": (-1, 0), "top": (0, 1), "bottom": (0, -1)}
 TOUCHING = 2           # monitors this close count as side by side
 TICK_MS, IDLE_MS = 15, 500
+HINT_SECONDS = 2.5     # the reminder of the shortcut goes away if the cursor just rests there
 MOUSE_BUTTONS = (0x01, 0x02, 0x04)
 KEYS = {"Ctrl": (0x11,), "Alt": (0x12,), "Shift": (0x10,), "Win": (0x5B, 0x5C), "Espaço": (0x20,)}
 KEYS.update({c: (ord(c),) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"})
 KEYS.update({f"F{i}": (0x6F + i,) for i in range(1, 13)})
 
-DEFAULTS = dict(on=False, mode="visible", wait_on=True, wait=300, key="Ctrl + Alt", kind="sides",
+DEFAULTS = dict(on=False, mode="visible", wait_on=True, wait=300, key="Ctrl + Alt", key_light=True, kind="sides",
                 sides={}, corners={}, corner_size=40, spots=[])
 
 Monitor = namedtuple("Monitor", "id x y w h primary")
@@ -164,6 +165,7 @@ class EdgeWatch(QObject):
         self.armed = False      # the cursor must be elsewhere once before an area can fire
         self.since = None       # when the cursor entered the area
         self.zone = None
+        self.hint = None        # (area, when its reminder appeared)
         self.timer = QTimer(self, interval=TICK_MS)
         self.timer.timeout.connect(self.tick)
 
@@ -192,8 +194,27 @@ class EdgeWatch(QObject):
         return bool(names) and all(n in KEYS and any(self.down(vk) for vk in KEYS[n]) for n in names)
 
     def leave(self):
-        if self.since is not None:
-            self.since = self.zone = None
+        if self.since is not None or self.hint:
+            self.since = self.zone = self.hint = None
+            self.glow.cancel()
+
+    def blocked(self, host):
+        return (host is None or not self.core.can_go(host) or self.core.hooks.ring_open
+                or any(self.down(b) for b in MOUSE_BUTTONS) or self.full())
+
+    def remind(self, hit, cfg):
+        """In the area without the shortcut: say which keys to hold, and where it goes."""
+        host = self.core.host_of(hit.pc)
+        if not cfg["key_light"] or self.blocked(host):
+            self.leave()
+            return
+        now = self.clock()
+        if not self.hint or self.hint[0] != hit.zone:
+            self.hint = (hit.zone, now)
+        shown = now - self.hint[1]
+        if shown < HINT_SECONDS:
+            self.glow.show_at(hit, f"{cfg['key']}: {self.core.pc_label(host) or f'PC {host + 1}'}", min(.35, shown * 2))
+        else:
             self.glow.cancel()
 
     def tick(self):
@@ -208,7 +229,10 @@ class EdgeWatch(QObject):
         at = self.cursor()
         hit = find(*at, cfg, self.monitors) if at else None
         if hit and cfg["mode"] == "key" and not self.keys_held(cfg["key"]):
-            hit = None
+            self.armed = True
+            self.since = self.zone = None
+            self.remind(hit, cfg)
+            return
         if not hit:
             self.armed = True
             self.leave()
@@ -216,8 +240,7 @@ class EdgeWatch(QObject):
         if not self.armed:
             return
         host = self.core.host_of(hit.pc)
-        if (host is None or not self.core.can_go(host) or self.core.hooks.ring_open
-                or any(self.down(b) for b in MOUSE_BUTTONS) or self.full()):
+        if self.blocked(host):
             self.leave()
             return
         now = self.clock()
@@ -225,12 +248,12 @@ class EdgeWatch(QObject):
             self.zone, self.since = hit.zone, now
         wait = cfg["wait"] / 1000 if cfg["wait_on"] and cfg["mode"] != "key" else 0
         done = now - self.since >= wait
-        if cfg["mode"] == "visible":
+        if cfg["mode"] == "visible" or cfg["mode"] == "key" and cfg["key_light"]:
             self.glow.show_at(hit, self.core.pc_label(host) or f"PC {host + 1}",
                               1.0 if done else (now - self.since) / wait)
         if done:
             self.armed = False
-            self.since = self.zone = None
+            self.since = self.zone = self.hint = None
             self.glow.finish()
             self.core.go_by_edge(host)
 
@@ -275,7 +298,7 @@ class Glow(QWidget):
             self.fade.start()
 
     def cancel(self):
-        if self.isVisible():
+        if self.isVisible() and not self.fade.isActive():
             self.hold = 0
             self.fade.start()
 
