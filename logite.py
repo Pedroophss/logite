@@ -26,6 +26,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 import actions
 import autostart
 import edges
+import notice
 from devices import MODELS, THUMB, Device, scan
 from hooks import Hooks
 from paths import DATA, HERE
@@ -44,7 +45,7 @@ user32.GetForegroundWindow.restype = wintypes.HWND
 
 
 def default_settings():
-    return dict(on=True, stay=[], names={}, edge=copy.deepcopy(edges.DEFAULTS), style=0, o={},       # stay: devices that never switch along
+    return dict(on=True, stay=[], names={}, edge=copy.deepcopy(edges.DEFAULTS), notice=dict(notice.DEFAULTS), style=0, o={},       # stay: devices that never switch along
                 gest=["view", "desk", "dp", "dn"],
                 items=["copy", "paste", "dn", "print", "play", "view", "dp", "calc"],
                 # the first profile is the general one; the user adds the others
@@ -56,6 +57,7 @@ def load_settings():
         with open(SETTINGS, encoding="utf-8") as f:
             saved = {**default_settings(), **json.load(f)}
             saved["edge"] = {**copy.deepcopy(edges.DEFAULTS), **saved["edge"]}
+            saved["notice"] = {**notice.DEFAULTS, **saved["notice"]}
             return saved
     except FileNotFoundError:
         return default_settings()
@@ -121,10 +123,10 @@ class Core(QObject):
         self.sent = [None, None]
         self.held = {}
         self.turned = 0
-        self.say = lambda text: None     # shows a short message; set by main()
         self.hooks = Hooks()
         self.ring = Ring(self.hooks, lambda item: self.do(item["id"]))
         self.edge = edges.EdgeWatch(self)
+        self.notice = notice.Notice()
         self.hooks.side.connect(lambda name, down: self.on_press(0, SIDE_POSITION[name], down))
         self.pressed.connect(self.on_press)
         self.gestured.connect(self.on_gesture)
@@ -265,7 +267,7 @@ class Core(QObject):
         if act == "shift":
             self.devices[0].toggle_wheel_mode()
         elif act in ("pc0", "pc1", "pc2"):
-            self.say(self.switch_pc(int(act[2])))
+            self.send_all(int(act[2]))
         elif act in ("bdn", "bup"):      # monitors answer slowly
             threading.Thread(target=self.guard, args=(actions.run, act), daemon=True).start()
         else:
@@ -351,8 +353,16 @@ class Core(QObject):
             return host
         return next((i for i, h in enumerate(hosts) if h["paired"] and name and h["name"] == name), None)
 
+    def send_all(self, host):
+        """Switch without the window open: the notice tells what happened."""
+        self.notice.tell(self.move(host), self.s["notice"])
+
     def switch_pc(self, host, only=-1):
-        """Move one device (its own channel), or every one not marked to stay, to a computer."""
+        return self.move(host, only)["text"]
+
+    def move(self, host, only=-1):
+        """Move one device (its own channel), or every one not marked to stay, to a computer.
+        Returns what happened, as notice.Notice.tell wants it, plus the whole of it as text."""
         pc = self.pc_label(host) or f"PC {host + 1}"
         if only >= 0:
             chosen = [self.devices[only]]
@@ -360,21 +370,43 @@ class Core(QObject):
             chosen = [d for d in self.visible() if d.status["hosts"] and d.status["id"] not in self.s["stay"]]
         here = [d for d in chosen if d.status["connected"]]
         if not here:
-            return "Nenhum dispositivo conectado pra mandar"
+            return dict(state="no", title="Não foi", detail="Nenhum dispositivo conectado", go=[],
+                        stay=[d.status["kind"] for d in chosen] or ["mouse", "keyboard"],
+                        text="Nenhum dispositivo conectado pra mandar")
         moving, unpaired = [], []
         for d in here:
             channel = self.channel(d, host)
             if channel is None:
-                unpaired.append(d.status["name"])
+                unpaired.append(d)
             elif channel != d.status["host"]:
                 moving.append((d, channel))
         for d, channel in moving:
             d.switch_host(channel)
-        missing = f"Sem pareamento com {pc}: {', '.join(unpaired)}" if unpaired else ""
+        missing = f"Sem pareamento com {pc}: {', '.join(d.status['name'] for d in unpaired)}" if unpaired else ""
+        go, stay = [d for d, _ in moving], unpaired
         if not moving:
-            return missing or f"Já está no {pc}"
+            return dict(state="no" if unpaired else "here", title="Não foi" if unpaired else pc, go=[],
+                        detail=f"Sem pareamento com {pc}" if unpaired else "Já está neste PC",
+                        stay=[d.status["kind"] for d in unpaired or here], text=missing or f"Já está no {pc}")
         sent = f"Mandando pro {pc}: {', '.join(d.status['name'] for d, _ in moving)}"
-        return f"{sent}. {missing}" if missing else sent
+        detail = self.kinds(go)
+        if stay:
+            only = {"Mouse": "o mouse", "Teclado": "o teclado"}.get(detail, detail)
+            detail = f"Só {only}. {self.kinds(stay)} sem pareamento"
+        return dict(state="part" if stay else "ok", title=pc, detail=detail,
+                    go=[d.status["kind"] for d in go], stay=[d.status["kind"] for d in stay],
+                    text=f"{sent}. {missing}" if missing else sent)
+
+    @staticmethod
+    def kinds(devices):
+        """"Mouse e teclado", or the models when a kind repeats or is unknown."""
+        kinds = [d.status["kind"] for d in devices]
+        known = {"mouse": "Mouse", "keyboard": "Teclado"}
+        if len(set(kinds)) < len(kinds) or not set(kinds) <= set(known):
+            names = [d.status["name"] for d in devices]
+        else:
+            names = [known[k] if not i else known[k].lower() for i, k in enumerate(kinds)]
+        return " e ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
 
     def host_of(self, key):
         """The computer saved under its real name, or "#n" when it has none."""
@@ -462,6 +494,15 @@ class Bridge(QObject):
     def switchPc(self, host, dev):
         return self.core.switch_pc(host, dev)
 
+    @Slot(str)
+    def tryNotice(self, cfg):
+        """Show the notice as it is set in the window, without moving anything."""
+        core = self.core
+        others = [i for i in range(len(core.computers())) if core.can_go(i)]
+        core.notice.tell(dict(state="ok", title=core.pc_label(others[0]) if others else "Outro PC",
+                              detail="Mouse e teclado", go=["mouse", "keyboard"], stay=[]),
+                         {**notice.DEFAULTS, **json.loads(cfg)}, test=True)
+
     @Slot(result=str)
     def openApps(self):
         return json.dumps(open_windows())
@@ -486,9 +527,9 @@ class Bridge(QObject):
 class HotKeys(QAbstractNativeEventFilter):
     """Ctrl+Alt+1/2/3 move the devices to another computer, from any program."""
 
-    def __init__(self, core, say):
+    def __init__(self, core):
         super().__init__()
-        self.core, self.say = core, say
+        self.core = core
         for i in range(3):
             if not user32.RegisterHotKey(None, i + 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, ord("1") + i):
                 logging.warning("Ctrl+Alt+%d is taken by another program", i + 1)
@@ -497,7 +538,7 @@ class HotKeys(QAbstractNativeEventFilter):
         msg = wintypes.MSG.from_address(int(message))
         if (msg.message == WM_HOTKEY and 1 <= msg.wParam <= 3
                 and self.core.s["on"]):
-            self.say(self.core.switch_pc(msg.wParam - 1))
+            self.core.send_all(msg.wParam - 1)
         return False, 0
 
 
@@ -607,8 +648,7 @@ def main():
     tray.setContextMenu(menu)
     tray.activated.connect(lambda why: show() if why == QSystemTrayIcon.Trigger else None)
     tray.show()
-    core.say = lambda text: tray.showMessage("logite", text, app_icon(), 2500)
-    hot = HotKeys(core, core.say)
+    hot = HotKeys(core)
     app.installNativeEventFilter(hot)
 
     core.start()

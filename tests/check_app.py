@@ -104,6 +104,10 @@ edges.EdgeWatch.read_monitors = staticmethod(lambda: list(TWO))
 class In: at, down, full, now = (500, 400), set(), False, 0.0
 edges.EdgeWatch.cursor = staticmethod(lambda: In.at); edges.EdgeWatch.down = staticmethod(lambda vk: vk in In.down)
 edges.EdgeWatch.full = staticmethod(lambda: In.full); edges.EdgeWatch.clock = staticmethod(lambda: In.now)
+import notice
+class Seen: sounds, full = 0, False
+notice.Notice.full = staticmethod(lambda: Seen.full); notice.Notice.animated = staticmethod(lambda: True)
+notice.Notice.sound = staticmethod(lambda: setattr(Seen, "sounds", Seen.sounds + 1)); notice.Notice.cursor = staticmethod(lambda: QPoint(10, 10))
 fresh = logite.default_settings()
 check("border switching starts off", fresh["edge"]["on"] is False)
 check("starts with only the general profile", [p["name"] for p in fresh["profiles"]] == ["Todos os apps"])
@@ -175,7 +179,19 @@ if mode == "core":
     core.set_on(True); wait(150); new_sets(mouse())
     core.on_options(True); wait(150); check("steps aside silently", not new_sets(mouse()))
     core.on_options(False); wait(200); check("takes over again", len(new_sets(mouse())) >= 5)
-    said = []; core.say = said.append; core.do("pc2"); check("ring action refuses empty PC", "Sem pareamento" in said[0] and not new_sets(mouse()))
+    N = core.notice; core.do("pc2"); check("ring action refuses empty PC", N.isVisible() and N.what["state"] == "no" and "Sem pareamento" in N.what["detail"] and not new_sets(mouse()), N.what)
+    core.do("pc1"); check("notice: same PC", (N.what["state"], N.what["title"], N.what["stay"]) == ("here", "NOTE2", ["mouse", "keyboard"]), N.what)
+    core.s["notice"]["secs"] = 1.5; core.do("pc2"); wait(1800); check("notice ends by itself", not N.isVisible() and not N.timer.isActive())
+    core.s["notice"]["on"] = False; core.do("pc2"); check("notice can be turned off", not N.isVisible()); core.s["notice"]["on"] = True
+    Seen.full = True; core.do("pc2"); check("no notice over a full-screen app", not N.isVisible()); Seen.full = False; check("silent by default", Seen.sounds == 0)
+    core.s["notice"]["sound"] = True; core.do("pc2"); check("sound", Seen.sounds == 1); core.s["notice"].update(sound=False, secs=2.5)
+    from PySide6.QtCore import QRect
+    area, inside = QRect(-1600, 0, 1600, 860), []
+    for pos in ("tl", "tc", "tr", "mid", "bl", "bc", "br"): N.place(area, pos); inside.append(N.geometry().adjusted(32, 32, -32, -32))
+    check("every place is inside its monitor", all(area.contains(r) for r in inside) and len({(r.x(), r.y()) for r in inside}) == 7 and inside[-1].right() == area.right() - 16 and inside[-1].bottom() == area.bottom() - 16, inside)
+    D = lambda k, n: type("D", (), dict(status=dict(kind=k, name=n)))
+    check("names what went", [core.kinds([D("mouse", "A"), D("keyboard", "B")]), core.kinds([D("keyboard", "B")]), core.kinds([D("mouse", "A"), D("mouse", "C"), D("keyboard", "B")]), core.kinds([D("other", "X")])] == ["Mouse e teclado", "Teclado", "A, C e B", "X"])
+    core.devices[1].status["hosts"][0]["paired"] = False; r = core.move(0); wait(150); check("notice: only one went", (r["state"], r["title"], r["detail"], r["go"], r["stay"]) == ("part", "CASA1", "Só o mouse. Teclado sem pareamento", ["mouse"], ["keyboard"]), r); wait(2300); core.devices[1].status["hosts"][0]["paired"] = True; new_sets(mouse()); core.refresh()
     check("empty channel refused", "Sem pareamento" in core.switch_pc(2)); check("same PC", core.switch_pc(1) == "Já está no NOTE2")
     # ---- border switching: geometry
     O = lambda ms, i, s: edges.outer(ms[i], s, ms)
@@ -216,7 +232,7 @@ if mode == "core":
     core.s["on"] = False; go(-1600, 400); go(-1600, 400, 900); core.s["on"] = True; check("paused app does nothing", went == []); go(-900, 400)
     core.s["names"] = {"CASA1": "MacBook"}; go(-1600, 400); go(-1600, 400, 900); check("nickname in the light, same computer", went == [0] and w.glow.text == "MacBook"); core.s["names"] = {}; wait(1300); go(-900, 400)
     del core.go_by_edge; new_sets(mouse()); new_sets(fakes[KB]); go(-1600, 400); go(-1600, 400, 400); wait(150); check("really sends both", mouse().sets[-1][:2] == (0x1814, 1) and fakes[KB].sets[-1][:2] == (0x1814, 1)); go(-900, 400); E["on"] = False; wait(2300); core.refresh(); wait(200)
-    old = dict(core.s); old["edge"] = dict(on=True); logite.save_settings(old); check("older settings gain the new fields", logite.load_settings()["edge"]["wait"] == 300 and logite.load_settings()["edge"]["on"])
+    old = dict(core.s); old["edge"] = dict(on=True); old["notice"] = dict(pos="tc"); logite.save_settings(old); check("older settings gain the new fields", logite.load_settings()["edge"]["wait"] == 300 and logite.load_settings()["edge"]["on"] and logite.load_settings()["notice"] == dict(notice.DEFAULTS, pos="tc"))
     # a third device behind a receiver, whose channels are in another order
     rx = Fake(0xE, 2); core.add_device((b"rx", 2), lambda: rx); wait(400)
     x = core.status()["dev"][2]
@@ -232,7 +248,7 @@ if mode == "core":
     check("shows as gone at once", not core.status()["dev"][0]["connected"])
     wait(2300); core.s["stay"] = []; new_sets(mouse())
     core.devices[2].stop(); core.devices[3].stop()
-    core.do("pc0"); wait(150)
+    core.do("pc0"); check("notice: both went", (N.what["state"], N.what["title"], N.what["detail"], N.what["go"]) == ("ok", "CASA1", "MX Master 3S, MX Keys e MX Anyw 3", ["mouse", "keyboard", "mouse"]), N.what); wait(150)
     check("switches both", mouse().sets[-1][:2] == (0x1814, 1) and mouse().sets[-1][2][0] == 0 and fakes[KB].sets[-1][:2] == (0x1814, 1))
     new_sets(mouse())
     wait(2300); new_sets(mouse())
@@ -374,6 +390,17 @@ else:
     edges.EdgeWatch.read_monitors = staticmethod(lambda: [TWO[1]]); core.edge.reload(); wait(300); check("a monitor unplugged updates the map", js("document.querySelectorAll('#desk rect').length") >= 1 and js("document.querySelectorAll('#desk text').length") < 5 and "Fora da borda livre" in js(f"{q}('#rl').innerText"), js(f"{q}('#rl').innerText"))
     edges.EdgeWatch.read_monitors = staticmethod(lambda: list(TWO)); core.edge.reload(); wait(200)
     js(f"{q}('[data-edel]').click();{q}('[data-edel]').click();{q}('#eon').click();{q}('#no').click();1"); wait(400); check("removed and off", core.s["edge"]["spots"] == [] and not core.s["edge"]["on"] and "Desligado" in js(f"{q}('nav [data-edge]').innerText"))
+    # the notice
+    js(f"{q}('nav [data-notice]').click();1"); wait(200); check("notice has seven places", js("document.querySelectorAll('.scr button').length") == 7 and js(f"{q}('.scr [aria-pressed=true]').dataset.np") == "br")
+    w.grab(); wait(300); w.grab().save(out + "_n1.png")
+    js(f"{q}('[data-np=tc]').click();{q}('#nsnd').click();1"); pick("nsec", 4); wait(400); check("notice settings saved", core.s["notice"] == dict(on=True, pos="tc", secs=4, sound=True), core.s["notice"])
+    core.notice.show = lambda: None; before = len(mouse().sets); js(f"{q}('#ntry').click();1"); wait(200); check("test button shows it and moves nothing", core.notice.timer.isActive() and core.notice.what["title"] == "CASA1" and core.notice.length == 4 and len(mouse().sets) == before and Seen.sounds == 1, core.notice.what)
+    js(f"{q}('#non').click();1"); wait(400); check("notice off", core.s["notice"]["on"] is False and "Desligado" in js(f"{q}('nav [data-notice]').innerText")); js(f"{q}('#non').click();{q}('#no').click();1"); wait(300)
+    N = core.notice; N.timer.stop(); at = [0.0]; N.clock = lambda: at[0]; N.began = 0.0; N.length = 2.5; cases = [dict(state="ok", title="CASA1", detail="Mouse e teclado", go=["mouse", "keyboard"], stay=[]), dict(state="part", title="CASA1", detail="Só o mouse. Teclado sem pareamento", go=["mouse"], stay=["keyboard"]), dict(state="no", title="Não foi", detail="Nenhum dispositivo conectado", go=[], stay=["mouse", "keyboard"]), dict(state="here", title="NOTE2", detail="Já está neste PC", go=[], stay=["mouse", "keyboard"]), dict(state="ok", title="NOTEBOOKGRANDE1 DO ESCRITORIO DE CIMA", detail="MX Master 3S, MX Anywhere 3 e MX Keys", go=["mouse", "mouse", "keyboard", "other"], stay=[])]
+    sh = QPixmap(N.width() * 5, N.height() * 5); sh.fill(QColor("#e8eaee")); p = QPainter(sh)
+    for y, N.what in enumerate(cases):
+        for x, at[0] in enumerate((.12, .45, .8, 1.6, 2.4)): pm = QPixmap(N.size()); pm.fill(QColor(0, 0, 0, 0)); N.render(pm); p.drawPixmap(N.width() * x, N.height() * y, pm)
+    p.end(); sh.save(out + "_n2.png"); del N.clock
     js(f"{q}('nav [data-rb]').click();1"); wait(200)
     check("ring modal opens", js(f"{q}('dialog').open&&document.querySelectorAll('.ri').length") == 8)
     js(f"{q}('.ri[data-ri=\"3\"]').dispatchEvent(new MouseEvent('click',{{bubbles:true}}));{q}('[data-ra=pc0]').click();{q}('[data-rs=\"3\"]').click();1"); wait(500)

@@ -21,6 +21,8 @@ The interface is in Brazilian Portuguese for now.
   the window, the ring, any button, or `Ctrl+Alt+1/2/3`.
 - **Switch at the screen border.** Reach a side, a corner or a semicircle on the border to change
   computers. It works with several monitors and ignores the borders between them. Off by default.
+- **Notice.** When the devices leave, a small card shows where they went. Choose its place, how long it
+  stays and whether it makes a sound, or turn it off.
 - **Settings of the device.** Pointer speed, wheel force and direction, F1 to F12, key light, battery.
 
 | Ring editor | Switching at the border |
@@ -80,6 +82,7 @@ If you try another device, please open an issue with its model, how it connects 
 | `actions.py` | What a button can do |
 | `ring.py`, `styles.py` | The radial menu and its six styles |
 | `edges.py` | Switching at the screen border |
+| `notice.py` | The card that shows where the devices went |
 | `hooks.py`, `window.py`, `autostart.py` | Input hooks, window frame, starting with Windows |
 | `ui/` | The page shown in the window |
 | `installer/`, `paths.py` | Installer recipes, and where files live once installed |
