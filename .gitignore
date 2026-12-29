@@ -2,7 +2,7 @@ __pycache__/
 *.pyc
 # personal: names of your computers, buttons and profiles
 settings.json*
-logite.log
+logite*.log
 # large or regenerated files
 assets/mouse/src/height.npz
 assets/mouse/src/mouse.blend*

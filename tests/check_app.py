@@ -61,6 +61,28 @@ class FakeDevice(devices.Device):
         pid = devices.MODELS[i]["pid"] if path is None else None
         super().__init__(i, cb, opener or (lambda: globals()["opener"](pid)), path, slot)
 M, KB = 0xB034, 0xB35B
+
+class SlowHid:
+    """Notices two threads inside hidapi's searching or opening at once, which corrupts its memory."""
+    inside = clashes = calls = 0
+    def busy(s, *_):
+        s.calls += 1; s.inside += 1; s.clashes += s.inside > 1; time.sleep(.003); s.inside -= 1
+    def enumerate(s, vendor, pid):
+        s.busy(); return [dict(path=b"x", usage_page=devices.USAGE_PAGE, usage=1, product_id=pid or 1)]
+    def device(s):
+        class D:
+            def open_path(d, path): s.busy(); raise OSError("open failed")
+        return D()
+real_hid, devices.hid = devices.hid, SlowHid()
+def search(find):
+    for _ in range(10):
+        try: find()
+        except OSError: pass
+searches = [threading.Thread(target=search, args=(f,)) for f in (lambda: devices.open_hid(1), lambda: devices.open_hid(2), lambda: list(devices.scan(set())), lambda: devices.open_path(b"x"))]
+for t in searches: t.start()
+for t in searches: t.join()
+check("device searches never overlap", devices.hid.clashes == 0 and devices.hid.calls == 70, (devices.hid.clashes, devices.hid.calls))
+devices.hid = real_hid
 def cids(*c): return struct.pack(">4H", *(list(c) + [0] * 4)[:4])
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen") if mode == "core" else None

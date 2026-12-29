@@ -45,12 +45,28 @@ class Gone(Exception):
     """The device stopped answering."""
 
 
+# hidapi keeps one error message for the whole process and frees it without any protection, so
+# two threads that look for devices at once can corrupt the memory and take the program down.
+# Every search and every opening goes through this lock; an open device has its own messages.
+hid_lock = threading.Lock()
+
+
+def list_hid(pid=0):
+    with hid_lock:
+        return hid.enumerate(VENDOR, pid)
+
+
+def open_path(path):
+    h = hid.device()
+    with hid_lock:
+        h.open_path(path)
+    return h
+
+
 def open_hid(pid):
-    for d in hid.enumerate(VENDOR, pid):
+    for d in list_hid(pid):
         if d["usage_page"] == USAGE_PAGE:
-            h = hid.device()
-            h.open_path(d["path"])
-            return h
+            return open_path(d["path"])
     return None
 
 
@@ -60,16 +76,16 @@ def scan(skip):
     slot is the HID++ device index: 0xFF for a direct connection, 1-6 behind a receiver.
     `skip` holds the pairs already known, which are not asked again."""
     known = {m["pid"] for m in MODELS}
-    for d in hid.enumerate(VENDOR, 0):
+    for d in list_hid():
         bluetooth = d["usage_page"] == USAGE_PAGE
         if d["product_id"] in known or not (bluetooth or (d["usage_page"], d["usage"]) == (0xFF00, 2)):
             continue
         for slot in (0xFF,) if bluetooth else (0xFF, 1, 2, 3, 4, 5, 6):
             if (d["path"], slot) in skip:
                 continue
-            h = hid.device()
+            h = None
             try:
-                h.open_path(d["path"])
+                h = open_path(d["path"])
                 h.write(bytes([LONG, slot, 0, 1 << 4 | SCAN_SW, 0, 0, 0x5A]).ljust(20, b"\0"))
                 end = time.monotonic() + 0.8
                 while time.monotonic() < end:
@@ -80,13 +96,8 @@ def scan(skip):
             except (OSError, ValueError):
                 pass
             finally:
-                h.close()
-
-
-def open_path(path):
-    h = hid.device()
-    h.open_path(path)
-    return h
+                if h:
+                    h.close()
 
 
 class Device(threading.Thread):

@@ -25,7 +25,7 @@ def needed(entry):
 
 a = Analysis([os.path.join(ROOT, "logite.py")], pathex=[ROOT],
              datas=[(os.path.join(ROOT, "ui"), "ui"), (os.path.join(ROOT, "logite.ico"), "."),
-                    (os.path.join(ROOT, "LICENSE"), "."), (os.path.join(ROOT, "installer", "THIRD-PARTY.txt"), ".")],
+                    (os.path.join(ROOT, "LICENSE"), "."), (os.path.join(ROOT, "VERSION"), "."), (os.path.join(ROOT, "installer", "THIRD-PARTY.txt"), ".")],
              hiddenimports=["pynput.keyboard._win32", "pynput.mouse._win32"],
              excludes=["tkinter", "numpy", "PIL"])
 a.datas = [e for e in a.datas if needed(e)]

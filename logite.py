@@ -5,6 +5,7 @@ Run with pythonw. Closing the window keeps it working from the tray; --hidden st
 """
 import copy
 import ctypes
+import faulthandler
 import json
 import logging
 import os
@@ -538,10 +539,22 @@ def tell_running(word):
     return True
 
 
-def main():
-    logging.basicConfig(filename=os.path.join(DATA, "logite.log"), filemode="w", level=logging.INFO,
+def start_log():
+    """Keep the log of the last run as logite.old.log: after a crash, that is the one that matters."""
+    path = os.path.join(DATA, "logite.log")
+    try:
+        os.replace(path, os.path.join(DATA, "logite.old.log"))
+    except OSError:
+        pass        # first run
+    logging.basicConfig(filename=path, filemode="w", level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
     sys.excepthook = lambda *e: logging.error("crash", exc_info=e)
+    faulthandler.enable(logging.getLogger().handlers[0].stream)     # crashes Python cannot catch
+    with open(os.path.join(HERE, "VERSION"), encoding="utf-8") as f:
+        logging.info("logite %s started", f.read().strip())
+
+
+def main():
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("logite")
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
@@ -550,6 +563,7 @@ def main():
     ask = "quit" if "--quit" in sys.argv else "hidden" if "--hidden" in sys.argv else "show"
     if tell_running(ask) or ask == "quit":
         return
+    start_log()     # only now: a second start must not touch the log of the one running
     server = QLocalServer()
     server.removeServer("logite")
     server.listen("logite")
