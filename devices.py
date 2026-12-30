@@ -8,12 +8,15 @@ One thread per device owns its handle: it finds the device, applies the wanted s
 reads events, and reapplies everything after a reconnection. Button takeover ("divert") lives
 in the device's volatile memory, so turning the device off always restores factory behaviour.
 """
+import logging
 import queue
 import struct
 import threading
 import time
 
 import hid
+
+import bluetooth
 
 VENDOR, USAGE_PAGE, LONG, SW, SCAN_SW = 0x046D, 0xFF43, 0x11, 0x0B, 0x0C
 
@@ -39,6 +42,10 @@ MODELS = [
 MODELS[1]["default"] = MODELS[1]["native"]
 KINDS = {0: "keyboard", 2: "keyboard", 3: "mouse", 4: "mouse", 5: "mouse"}
 GESTURE_TRAVEL = 100   # raw sensor counts before a direction is recognised
+
+
+SILENT = 12      # seconds connected without an answer before we say that something is wrong
+CHECK = 30       # seconds between questions to an idle device; its silence is noticed by the next one
 
 
 class Gone(Exception):
@@ -100,6 +107,13 @@ def scan(skip):
                     h.close()
 
 
+def linked(pid, path):
+    """Whether Windows says the device is connected here, even if it does not answer us."""
+    if path is None:
+        path = next((d["path"] for d in list_hid(pid) if d["usage_page"] == USAGE_PAGE), None)
+    return bool(path and bluetooth.connected(path))
+
+
 class Device(threading.Thread):
     """Callbacks run on this thread: on_button(dev, control, down), on_gesture(dev, control,
     direction 0-3 = up, down, left, right), on_wheel(dev, rotation), on_status(dev)."""
@@ -114,12 +128,14 @@ class Device(threading.Thread):
         else:
             self.model = dict(name="Dispositivo Logitech", controls=[], native=[], default=[])
             self.opener = opener or (lambda: open_path(path))
+        self.linked = lambda: linked(self.model.get("pid"), path)
+        self.silent_since = None
         self.commands = queue.Queue()
         self.stopping = threading.Event()
         self.h = None
         self.idx = 0xFF
         self.feat = {}
-        self.status = dict(connected=False, battery=None, host=None, hosts=[], options={},
+        self.status = dict(connected=False, mute=False, battery=None, host=None, hosts=[], options={},
                            name=self.model["name"], kind=("mouse", "keyboard")[index] if path is None else "other",
                            id=f"m{index}" if path is None else None)
         self.want = None      # {"controls": {position: raw_xy}, "wheel": bool, "options": {...}}
@@ -227,7 +243,9 @@ class Device(threading.Thread):
         self.read_hosts()
         self.read_battery()
         self.read_options()
-        self.status["connected"] = True
+        self.status.update(connected=True, mute=False)
+        self.silent_since = None
+        logging.info("%s: connected", self.status["name"])
         self.cb.on_status(self.index)
         return True
 
@@ -400,6 +418,20 @@ class Device(threading.Thread):
             self.status["connected"] = False
             self.cb.on_status(self.index)
 
+    def listen_for_silence(self):
+        """After a failure: a device that is away is normal, one that is here and does not answer is not."""
+        now = time.monotonic()
+        if not self.linked():
+            self.silent_since = None
+        elif self.silent_since is None:
+            self.silent_since = now
+        mute = self.silent_since is not None and now - self.silent_since >= SILENT
+        if mute != self.status["mute"]:
+            self.status["mute"] = mute
+            logging.warning("%s: %s", self.status["name"], "connected to Windows, but does not answer" if mute
+                            else "no longer connected to Windows")
+            self.cb.on_status(self.index)
+
     def drain(self):
         """While disconnected only the newest settings matter; stale switches must not fire later."""
         while True:
@@ -430,14 +462,20 @@ class Device(threading.Thread):
                         self.read_hosts()
                         self.apply()
                         self.cb.on_status(self.index)
-                    if time.monotonic() - checked > 60:
+                    if time.monotonic() - checked > CHECK:
                         checked = time.monotonic()
+                        self.call(ROOT, 1, 0, 0, 0x5A)
                         self.read_battery()
                         self.cb.on_status(self.index)
                 self.want = None       # give every button back before leaving
                 self.apply()
                 self.h.close()
-            except (Gone, OSError):
+            except Exception as e:      # whatever it was, this thread must go on
+                if not isinstance(e, (Gone, OSError)):
+                    logging.exception("%s: unexpected error", self.status["name"])
+                elif self.status["connected"]:
+                    logging.info("%s: lost (%s)", self.status["name"], e)
                 self.lost()
+                self.listen_for_silence()
                 self.drain()
                 self.stopping.wait(2)

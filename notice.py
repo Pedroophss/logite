@@ -13,11 +13,11 @@ from PySide6.QtWidgets import QWidget
 from edges import full_screen
 from paths import HERE
 
-DEFAULTS = dict(on=True, pos="br", secs=2.5, sound=False)
+DEFAULTS = dict(on=True, pos="br", secs=2.5, sound=False, mute=True)
 W, H, SHADE, GAP = 350, 150, 32, 16        # card, room for its shadow, distance to the screen's border
 ROAD, TOP = 310, 16                         # the strip with the two computers
 CARD, PLATE, INK, SOFT = QColor("#1d1b24"), QColor("#45414f"), QColor("#f5f3fa"), QColor("#b3aec2")
-LIT = dict(ok=QColor("#a58bff"), part=QColor("#ffb627"), here=QColor("#a58bff"))
+LIT = dict(ok=QColor("#a58bff"), part=QColor("#ffb627"), here=QColor("#a58bff"), mute=QColor("#ff6b5e"))
 ENTER, START, TRIP, LEAVE = .34, .25, 1.05, .22       # seconds
 SPI_GETCLIENTAREAANIMATION = 0x1042
 
@@ -84,10 +84,11 @@ class Notice(QWidget):
         self.timer.timeout.connect(self.step)
 
     def tell(self, what, cfg, test=False):
-        """what: state (ok, part, no, here), title, detail, and the kinds of device that go and stay."""
-        if not test and (not cfg["on"] or self.full()):
+        """what: state (ok, part, no, here, mute), title, detail, and the kinds of device that go and stay."""
+        trouble = what["state"] == "mute"
+        if not test and (not cfg["mute" if trouble else "on"] or self.full()):
             return
-        self.what, self.length = what, max(1.5, cfg["secs"])
+        self.what, self.length = what, max(6 if trouble else 1.5, cfg["secs"])
         self.moves, self.began = self.animated(), self.clock()
         screen = QGuiApplication.screenAt(self.cursor()) or QGuiApplication.primaryScreen()
         self.place(screen.availableGeometry(), cfg["pos"])
@@ -168,6 +169,22 @@ class Notice(QWidget):
         p.translate(20, TOP)
         arrived = min(1.0, max(0.0, (now - START - TRIP * .75) / .25)) if self.moves else 1.0
         self.draw_pc(p, 0, LIT["here"] if state == "here" else PLATE)
+        if state == "mute":         # this computer, a broken line, and the device that does not answer
+            half = self.width_of(self.what["stay"])[1] / 2
+            self.draw_group(p, self.what["stay"], 235, 33, 100, 1)
+            self.draw_dots(p, 66, 235 - half - 10)
+            middle = (66 + 235 - half - 10) / 2
+            grown = settle((now - .2) / .3) if self.moves else 1
+            p.setPen(Qt.NoPen)
+            p.setBrush(CARD)
+            p.drawEllipse(QPointF(middle, 33), 21, 21)
+            p.setBrush(LIT["mute"])
+            p.drawEllipse(QPointF(middle, 33), 14 * grown, 14 * grown)
+            p.setPen(QPen(CARD, 3.4, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(middle, 26), QPointF(middle, 34))
+            p.drawPoint(QPointF(middle, 40))
+            p.restore()
+            return
         self.draw_pc(p, ROAD - 58, PLATE)
         if state in ("ok", "part"):
             p.save()
@@ -187,14 +204,18 @@ class Notice(QWidget):
                 t = (now - START) / .5
                 middle += 14 * (1 - t) * [1, -1, 1, -1][min(3, int(t * 4))] * abs(1 - abs((t * 8) % 2 - 1))
         half = self.width_of(going)[1] / 2 + 10
-        pen = QPen(QColor("#575266"), 3, Qt.CustomDashLine, Qt.RoundCap)
-        pen.setDashPattern([.01, 2])
-        p.setPen(pen)
         for start, end in ((66, middle - half), (max(66, middle + half), ROAD - 66)):     # not under the devices
-            if end - start > 3:
-                p.drawLine(QPointF(start, 33), QPointF(end, 33))
+            self.draw_dots(p, start, end)
         self.draw_group(p, going, middle, 33, 170, .4 if state == "no" else 1)
         p.restore()
+
+    @staticmethod
+    def draw_dots(p, start, end):
+        if end - start > 3:
+            pen = QPen(QColor("#575266"), 3, Qt.CustomDashLine, Qt.RoundCap)
+            pen.setDashPattern([.01, 2])
+            p.setPen(pen)
+            p.drawLine(QPointF(start, 33), QPointF(end, 33))
 
     @staticmethod
     def draw_pc(p, x, color):

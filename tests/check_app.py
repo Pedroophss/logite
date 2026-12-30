@@ -59,7 +59,9 @@ def opener(pid):
 class FakeDevice(devices.Device):
     def __init__(s, i, cb, opener=None, path=None, slot=None):
         pid = devices.MODELS[i]["pid"] if path is None else None
+        s.at_hand = False
         super().__init__(i, cb, opener or (lambda: globals()["opener"](pid)), path, slot)
+        s.linked = lambda: s.at_hand
 M, KB = 0xB034, 0xB35B
 
 class SlowHid:
@@ -174,6 +176,21 @@ if mode == "core":
     check("lost device cannot be sent alone", "Nenhum" in core.switch_pc(0, 0))
     wait(2300); check("comes back by itself", core.status()["dev"][0]["connected"] and mouse() is not old and len(mouse().sets) >= 5)
     if core.ring.is_open: core.ring.on_event("cancel")
+    # connected to Windows, but not answering
+    d0 = core.devices[0]; devices.SILENT = 2.5; working = opener
+    def silent(pid):
+        f = working(pid)
+        if pid == M: f.dev = 0x77      # hears nothing that is meant for it
+        return f
+    check("a device that is away is not a problem", not d0.status["mute"] and not core.notice.isVisible())
+    d0.at_hand = True; opener = silent; Seen.full = True; mouse().dead = True; wait(1500); check("no alarm at once", not d0.status["mute"])
+    wait(7000); check("notices the silence", d0.status["mute"] and not d0.status["connected"]); check("holds the alarm over a full-screen app", not core.notice.isVisible())
+    Seen.full = False; core.warn_silent(); check("then raises it", core.notice.isVisible() and core.notice.what["state"] == "mute" and core.notice.what["title"] == "Mouse sem resposta" and core.notice.length == 6, core.notice.what)
+    core.notice.timer.stop(); core.notice.hide(); wait(4500); core.warn_silent(); check("only once", not core.notice.isVisible())
+    d0.at_hand = False; wait(4500); check("gone from Windows: no longer a problem", not d0.status["mute"] and not core.warned)
+    d0.at_hand = True; core.s["notice"]["mute"] = False; wait(9000); check("alarm can be turned off", d0.status["mute"] and not core.notice.isVisible()); core.s["notice"]["mute"] = True
+    opener = working; wait(5000); check("answers again", d0.status["connected"] and not d0.status["mute"] and not core.warned); d0.at_hand = False
+    boom = d0.event; d0.event = lambda r: 1 / 0; mouse().push(0x1D4B, 0, 1, 1, 1); wait(200); d0.event = boom; wait(2600); check("survives an unexpected error", d0.is_alive() and d0.status["connected"])
     # pause / Options+ back / switch
     new_sets(mouse()); core.set_on(False); wait(150); check("pause gives all back", {x[2][1:3] for x in new_sets(mouse()) if x[0] == 0x1B04} == {bytes([0x56, 0x22]), bytes([0xC3, 0x22])})
     core.set_on(True); wait(150); new_sets(mouse())
@@ -393,14 +410,18 @@ else:
     # the notice
     js(f"{q}('nav [data-notice]').click();1"); wait(200); check("notice has seven places", js("document.querySelectorAll('.scr button').length") == 7 and js(f"{q}('.scr [aria-pressed=true]').dataset.np") == "br")
     w.grab(); wait(300); w.grab().save(out + "_n1.png")
-    js(f"{q}('[data-np=tc]').click();{q}('#nsnd').click();1"); pick("nsec", 4); wait(400); check("notice settings saved", core.s["notice"] == dict(on=True, pos="tc", secs=4, sound=True), core.s["notice"])
+    js(f"{q}('[data-np=tc]').click();{q}('#nsnd').click();1"); pick("nsec", 4); wait(400); check("notice settings saved", core.s["notice"] == dict(on=True, pos="tc", secs=4, sound=True, mute=True), core.s["notice"])
     core.notice.show = lambda: None; before = len(mouse().sets); js(f"{q}('#ntry').click();1"); wait(200); check("test button shows it and moves nothing", core.notice.timer.isActive() and core.notice.what["title"] == "CASA1" and core.notice.length == 4 and len(mouse().sets) == before and Seen.sounds == 1, core.notice.what)
-    js(f"{q}('#non').click();1"); wait(400); check("notice off", core.s["notice"]["on"] is False and "Desligado" in js(f"{q}('nav [data-notice]').innerText")); js(f"{q}('#non').click();{q}('#no').click();1"); wait(300)
-    N = core.notice; N.timer.stop(); at = [0.0]; N.clock = lambda: at[0]; N.began = 0.0; N.length = 2.5; cases = [dict(state="ok", title="CASA1", detail="Mouse e teclado", go=["mouse", "keyboard"], stay=[]), dict(state="part", title="CASA1", detail="Só o mouse. Teclado sem pareamento", go=["mouse"], stay=["keyboard"]), dict(state="no", title="Não foi", detail="Nenhum dispositivo conectado", go=[], stay=["mouse", "keyboard"]), dict(state="here", title="NOTE2", detail="Já está neste PC", go=[], stay=["mouse", "keyboard"]), dict(state="ok", title="NOTEBOOKGRANDE1 DO ESCRITORIO DE CIMA", detail="MX Master 3S, MX Anywhere 3 e MX Keys", go=["mouse", "mouse", "keyboard", "other"], stay=[])]
-    sh = QPixmap(N.width() * 5, N.height() * 5); sh.fill(QColor("#e8eaee")); p = QPainter(sh)
+    js(f"{q}('#non').click();1"); wait(400); check("notice off", core.s["notice"]["on"] is False and "Só se não responder" in js(f"{q}('nav [data-notice]').innerText")); js(f"{q}('#non').click();{q}('#no').click();1"); wait(300)
+    N = core.notice; N.timer.stop(); at = [0.0]; N.clock = lambda: at[0]; N.began = 0.0; N.length = 2.5; cases = [dict(state="ok", title="CASA1", detail="Mouse e teclado", go=["mouse", "keyboard"], stay=[]), dict(state="mute", title="Mouse sem resposta", detail="Desligue e ligue na chave do dispositivo", go=[], stay=["mouse"]), dict(state="mute", title="Mouse e teclado sem resposta", detail="Desligue e ligue na chave do dispositivo", go=[], stay=["mouse", "keyboard"]), dict(state="part", title="CASA1", detail="Só o mouse. Teclado sem pareamento", go=["mouse"], stay=["keyboard"]), dict(state="no", title="Não foi", detail="Nenhum dispositivo conectado", go=[], stay=["mouse", "keyboard"]), dict(state="here", title="NOTE2", detail="Já está neste PC", go=[], stay=["mouse", "keyboard"]), dict(state="ok", title="NOTEBOOKGRANDE1 DO ESCRITORIO DE CIMA", detail="MX Master 3S, MX Anywhere 3 e MX Keys", go=["mouse", "mouse", "keyboard", "other"], stay=[])]
+    sh = QPixmap(N.width() * 5, N.height() * 7); sh.fill(QColor("#e8eaee")); p = QPainter(sh)
     for y, N.what in enumerate(cases):
         for x, at[0] in enumerate((.12, .45, .8, 1.6, 2.4)): pm = QPixmap(N.size()); pm.fill(QColor(0, 0, 0, 0)); N.render(pm); p.drawPixmap(N.width() * x, N.height() * y, pm)
     p.end(); sh.save(out + "_n2.png"); del N.clock
+    core.options_open = False; core.warned = {"m0"}; core.devices[0].status.update(connected=False, mute=True); js(f"{q}('[data-dev=\"0\"]').click();1"); core.device_changed.emit(); wait(300)
+    check("the window says it does not answer", "não responde" in js(f"{q}('.warn.mute').innerText") and "sem resposta" in js(f"{q}('[data-dev=\"0\"]').innerText") and "sem resposta" in js(f"{q}('footer').innerText"))
+    js(f"{q}('main').scrollTop=0;{q}('#toast').hidden=true;1"); w.grab(); wait(300); w.grab().save(out + "_mute.png")
+    core.devices[0].status.update(connected=True, mute=False); core.device_changed.emit(); wait(300); check("and stops when it answers", js(f"!{q}('.warn.mute')&&!{q}('.bad')")); core.options_open = True; core.changed.emit(); wait(200)
     js(f"{q}('nav [data-rb]').click();1"); wait(200)
     check("ring modal opens", js(f"{q}('dialog').open&&document.querySelectorAll('.ri').length") == 8)
     js(f"{q}('.ri[data-ri=\"3\"]').dispatchEvent(new MouseEvent('click',{{bubbles:true}}));{q}('[data-ra=pc0]').click();{q}('[data-rs=\"3\"]').click();1"); wait(500)

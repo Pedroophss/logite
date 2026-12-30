@@ -133,6 +133,8 @@ class Core(QObject):
         self.wheeled.connect(self.on_wheel)
         self.device_changed.connect(self.refresh)      # names for the ring arrive with the devices
         self.device_changed.connect(self.changed)
+        self.warned = set()          # devices already announced as not answering
+        self.device_changed.connect(self.warn_silent)
         self.options_found.connect(self.on_options)
         # Device threads call these; the signals bring them to the main thread.
         self.device_class, self.places = device_class, []
@@ -281,7 +283,20 @@ class Core(QObject):
             logging.exception("action failed: %s", args)
 
     # --- surroundings ------------------------------------------------------------
+    def warn_silent(self):
+        """Once for each time a device stops answering; held back while an app covers the screen."""
+        mute = {d.status["id"] or d.status["name"]: d for d in self.devices if d.status["mute"]}
+        self.warned &= set(mute)
+        new = [d for key, d in mute.items() if key not in self.warned]
+        if not new or not self.s["on"] or self.options_open or self.notice.full():
+            return
+        self.warned |= set(mute)
+        self.notice.tell(dict(state="mute", title=f"{self.kinds(new)} sem resposta", go=[],
+                              stay=[d.status["kind"] for d in new],
+                              detail="Desligue e ligue na chave do dispositivo"), self.s["notice"])
+
     def check_front(self):
+        self.warn_silent()
         hwnd = user32.GetForegroundWindow()
         if hwnd != self.front:
             self.front = hwnd

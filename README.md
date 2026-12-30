@@ -22,7 +22,8 @@ The interface is in Brazilian Portuguese for now.
 - **Switch at the screen border.** Reach a side, a corner or a semicircle on the border to change
   computers. It works with several monitors and ignores the borders between them. Off by default.
 - **Notice.** When the devices leave, a small card shows where they went. Choose its place, how long it
-  stays and whether it makes a sound, or turn it off.
+  stays and whether it makes a sound, or turn it off. Another one, also shown in the window, warns when
+  a device is connected to Windows but stopped answering.
 - **Settings of the device.** Pointer speed, wheel force and direction, F1 to F12, key light, battery.
 
 | Ring editor | Switching at the border |
@@ -79,6 +80,7 @@ If you try another device, please open an issue with its model, how it connects 
 |---|---|
 | `logite.py` | Entry point, settings, what every press means |
 | `devices.py` | HID++ 2.0: discovery, buttons, settings, switching computers |
+| `bluetooth.py` | Whether Windows has a device connected |
 | `actions.py` | What a button can do |
 | `ring.py`, `styles.py` | The radial menu and its six styles |
 | `edges.py` | Switching at the screen border |
